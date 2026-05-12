@@ -1,0 +1,4 @@
+id,name,note
+1,foo,navigate event の downloadRequest 検証用ダミーデータ
+2,bar,download 属性付きリンクからの遷移を観察
+3,baz,Navigation API では navigationType="push" + downloadRequest が入る

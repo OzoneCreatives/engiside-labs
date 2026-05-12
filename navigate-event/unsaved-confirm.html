@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>未保存変更の遷移ブロック | engiside 検証</title>
+<style>
+  :root {
+    --bg: #f7f8fa; --panel: #fff; --border: #d8dde5;
+    --ink: #1f2937; --muted: #6b7280; --accent: #2563eb;
+    --ok: #047857; --ng: #b91c1c; --warn: #b45309;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; line-height: 1.6; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px; border-left: 4px solid var(--accent); padding-left: 8px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-radius: 8px; font-weight: 600; }
+  .status.ok { background: #ecfdf5; color: var(--ok); border: 1px solid #a7f3d0; }
+  .status.ng { background: #fef2f2; color: var(--ng); border: 1px solid #fecaca; }
+  textarea { width: 100%; min-height: 140px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 1rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, .row a {
+    appearance: none; background: var(--accent); color: #fff; border: 0; padding: 8px 14px;
+    border-radius: 6px; font-size: 0.92rem; cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  button.secondary, .row a.secondary { background: #6b7280; }
+  button.warn { background: var(--warn); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; }
+  .badge.dirty { background: #fef3c7; color: #b45309; }
+  .badge.clean { background: #d1fae5; color: var(--ok); }
+  .small { color: var(--muted); font-size: 0.85rem; }
+  .log { background: #0b1020; color: #e5e7eb; border-radius: 6px; padding: 12px; max-height: 240px; overflow: auto; font-size: 0.82rem; }
+
+  /* モーダル */
+  .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.6); display: none; align-items: center; justify-content: center; z-index: 100; }
+  .modal-bg.open { display: flex; }
+  .modal { background: #fff; max-width: 380px; width: calc(100% - 32px); border-radius: 10px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.2); }
+  .modal h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .modal p { margin: 0 0 16px; color: var(--muted); }
+  .modal .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  code.k { background: #eef2ff; color: #3730a3; padding: 1px 6px; border-radius: 3px; font-size: 0.9em; }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+  .topbar { background: #1f2937; color: #f3f4f6; padding: 8px 16px; font-size: 0.85rem; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .topbar a { color: #93c5fd; text-decoration: none; }
+  .topbar a:hover { text-decoration: underline; }
+  .topbar .crumb { color: #9ca3af; }
+  .topbar .right { margin-left: auto; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <a href="../">engiside-labs</a><span class="crumb">/</span>
+  <a href="./">navigate-event</a><span class="crumb">/</span>
+  <span>unsaved-confirm</span>
+  <span class="right"><a href="https://engiside.com/" target="_blank" rel="noopener">engiside.com →</a></span>
+</div>
+<main>
+  <h1>未保存変更時の遷移ブロック</h1>
+  <p class="lead">フォーム編集中にユーザーが他ページへ遷移しようとした際、確認ダイアログを挟んで離脱を抑止するサンプルです。<code class="k">beforeunload</code> では iOS Safari で動かない用途を、Navigation API の <code class="k">navigate</code> イベントで実装します。</p>
+
+  <div id="status" class="status"></div>
+
+  <section class="panel">
+    <h2>1. テスト用フォーム</h2>
+    <p class="small">テキストを編集すると「未保存」状態になります。状態は画面右上のバッジで確認できます。</p>
+    <p>状態: <span id="dirty-badge" class="badge clean">clean</span> <button id="btn-save" class="secondary" style="margin-left:8px">保存（状態をリセット）</button></p>
+    <textarea id="editor" placeholder="ここに何か入力してください"></textarea>
+  </section>
+
+  <section class="panel">
+    <h2>2. ブロック方式を切り替える</h2>
+    <div class="row">
+      <label><input type="radio" name="mode" value="prevent" checked> A. preventDefault + 自前モーダル</label>
+      <label><input type="radio" name="mode" value="precommit"> B. intercept({ precommitHandler })</label>
+      <label><input type="radio" name="mode" value="beforeunload"> C. beforeunload のみ（比較用・iOS では発火しない）</label>
+      <label><input type="radio" name="mode" value="off"> ブロックしない</label>
+    </div>
+    <hr>
+    <div class="row">
+      <label><input type="checkbox" id="opt-beforeunload"> A/B モードに <code class="k">beforeunload</code> 併用（ブラウザ UI のリロード/タブ閉じも捕捉）</label>
+    </div>
+    <hr>
+    <p class="small"><strong>仕様メモ:</strong> ブラウザの🔄リロードボタン / 🔙戻る / タブ閉じ など <em>ブラウザ UI 起点</em> の navigate イベントは <code class="k">cancelable: false</code> になります（ユーザートラップ防止）。これらを補完したい場合は <code class="k">beforeunload</code> を併用してください。ただし iOS Safari では <code class="k">beforeunload</code> が発火しないため、リロードボタン抑止は不可です。</p>
+    <p class="small">A/B の違い: A はクロスオリジン遷移にも効きます。B は同一オリジン同一ドキュメントのみで、非同期確認後に処理を続行できます（Safari 26.3+ で利用可）。</p>
+  </section>
+
+  <section class="panel">
+    <h2>3. 離脱を試す</h2>
+    <div class="row">
+      <a href="#another">同一ページのフラグメント</a>
+      <a href="?leave=internal">同一オリジン（クエリ）</a>
+      <a href="https://example.com/" class="secondary">クロスオリジン (example.com)</a>
+      <button id="btn-back" class="secondary">history.back()</button>
+      <button id="btn-reload" class="warn">リロード</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>4. ログ</h2>
+    <button id="btn-clear" class="secondary" style="margin-bottom:8px">クリア</button>
+    <div id="log" class="log"><div class="small" style="color:#9ca3af">ナビゲーション操作の結果がここに出ます。</div></div>
+  </section>
+
+  <div id="another" class="panel" style="margin-top:48px">
+    <h2>アンカーターゲット</h2>
+    <p class="small">フラグメント遷移用のターゲット領域です。</p>
+  </div>
+</main>
+
+<div id="modal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal">
+    <h3 id="modal-title">変更が保存されていません</h3>
+    <p>このまま移動すると、編集内容が失われます。</p>
+    <div class="actions">
+      <button id="modal-stay" class="secondary">とどまる</button>
+      <button id="modal-leave">離れる</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const statusEl = document.getElementById('status');
+  const editor = document.getElementById('editor');
+  const badge = document.getElementById('dirty-badge');
+  const logEl = document.getElementById('log');
+  const modal = document.getElementById('modal');
+  let isDirty = false;
+  let logCounter = 0;
+
+  function log(msg, kind) {
+    if (logCounter === 0) logEl.innerHTML = '';
+    logCounter += 1;
+    const d = document.createElement('div');
+    const color = kind === 'block' ? '#fca5a5' : kind === 'allow' ? '#86efac' : '#93c5fd';
+    d.innerHTML = '<span style="color:' + color + '">[' + new Date().toLocaleTimeString('ja-JP') + ']</span> ' + msg;
+    logEl.prepend(d);
+  }
+
+  function setDirty(v) {
+    isDirty = v;
+    badge.textContent = v ? 'dirty' : 'clean';
+    badge.className = 'badge ' + (v ? 'dirty' : 'clean');
+  }
+  editor.addEventListener('input', () => setDirty(true));
+  document.getElementById('btn-save').addEventListener('click', () => { setDirty(false); log('保存処理を実行（dirty フラグを下ろしました）', 'allow'); });
+
+  // モーダル制御
+  function showConfirmModal() {
+    return new Promise((resolve) => {
+      modal.classList.add('open');
+      const stay = document.getElementById('modal-stay');
+      const leave = document.getElementById('modal-leave');
+      function cleanup(answer) {
+        modal.classList.remove('open');
+        stay.removeEventListener('click', onStay);
+        leave.removeEventListener('click', onLeave);
+        resolve(answer);
+      }
+      function onStay() { cleanup(false); }
+      function onLeave() { cleanup(true); }
+      stay.addEventListener('click', onStay);
+      leave.addEventListener('click', onLeave);
+    });
+  }
+
+  function currentMode() {
+    return document.querySelector('input[name="mode"]:checked').value;
+  }
+
+  if (!('navigation' in window)) {
+    statusEl.className = 'status ng';
+    statusEl.textContent = '✘ このブラウザは Navigation API に未対応です。A/B のモードは機能しません。';
+  } else {
+    statusEl.className = 'status ok';
+    statusEl.textContent = '✓ Navigation API 対応ブラウザです。';
+
+    navigation.addEventListener('navigate', (event) => {
+      const mode = currentMode();
+      if (!isDirty || mode === 'off' || mode === 'beforeunload') {
+        log('遷移許可: ' + event.navigationType + ' → ' + event.destination.url, 'allow');
+        return;
+      }
+
+      // A. preventDefault パターン
+      if (mode === 'prevent') {
+        if (!event.cancelable) {
+          log('preventDefault 不可（' + event.navigationType + ' / cancelable=false）: ブラウザ UI 起点のため Navigation API では止められません。beforeunload 併用が必要です。', 'block');
+          return;
+        }
+        event.preventDefault();
+        log('preventDefault で遷移をブロックしました（' + event.destination.url + '）。モーダルで確認します。', 'block');
+        showConfirmModal().then((leave) => {
+          if (leave) {
+            setDirty(false);
+            log('ユーザーが離脱を選択 → 同一の遷移を再実行します。', 'allow');
+            // 再ナビゲート（同一オリジンのみ navigation.navigate で可）
+            if (event.canIntercept) {
+              navigation.navigate(event.destination.url);
+            } else {
+              location.href = event.destination.url;
+            }
+          } else {
+            log('ユーザーがとどまるを選択。', 'block');
+          }
+        });
+        return;
+      }
+
+      // B. precommitHandler パターン
+      if (mode === 'precommit') {
+        if (!event.canIntercept) {
+          log('intercept 不可（クロスオリジン等）: preventDefault にフォールバック。', 'block');
+          if (event.cancelable) event.preventDefault();
+          return;
+        }
+        if (typeof NavigationPrecommitController === 'undefined') {
+          log('precommitHandler 未対応のブラウザです。preventDefault にフォールバック。', 'block');
+          if (event.cancelable) {
+            event.preventDefault();
+            showConfirmModal().then((leave) => {
+              if (leave) { setDirty(false); navigation.navigate(event.destination.url); }
+            });
+          }
+          return;
+        }
+        event.intercept({
+          async precommitHandler() {
+            const leave = await showConfirmModal();
+            if (!leave) {
+              log('precommitHandler が reject。navigation はキャンセルされます。', 'block');
+              throw new Error('user-stay');
+            }
+            setDirty(false);
+            log('precommitHandler resolve。遷移を確定します。', 'allow');
+          },
+          handler: async () => { /* SPA レンダリング処理を書く場所 */ }
+        });
+      }
+    });
+  }
+
+  // C. beforeunload パターン（比較用 / または A,B との併用）
+  window.addEventListener('beforeunload', (e) => {
+    if (!isDirty) return;
+    const mode = currentMode();
+    const supplement = document.getElementById('opt-beforeunload').checked;
+    const useBeforeunload = (mode === 'beforeunload') || (supplement && (mode === 'prevent' || mode === 'precommit'));
+    if (useBeforeunload) {
+      e.preventDefault();
+      e.returnValue = '';
+      log('beforeunload を返しました（iOS Safari では発火しない/無視されます）。', 'block');
+    }
+  });
+
+  // ボタン
+  document.getElementById('btn-back').addEventListener('click', () => history.back());
+  document.getElementById('btn-reload').addEventListener('click', () => location.reload());
+  document.getElementById('btn-clear').addEventListener('click', () => { logEl.innerHTML = ''; logCounter = 0; });
+})();
+</script>
+</body>
+</html>

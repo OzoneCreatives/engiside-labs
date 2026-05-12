@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>navigate イベント観察ツール | engiside 検証</title>
+<style>
+  :root {
+    --bg: #f7f8fa; --panel: #fff; --border: #d8dde5;
+    --ink: #1f2937; --muted: #6b7280; --accent: #2563eb;
+    --ok: #047857; --ng: #b91c1c; --code: #0b1020;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; line-height: 1.6; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px; border-left: 4px solid var(--accent); padding-left: 8px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-radius: 8px; font-weight: 600; }
+  .status.ok { background: #ecfdf5; color: var(--ok); border: 1px solid #a7f3d0; }
+  .status.ng { background: #fef2f2; color: var(--ng); border: 1px solid #fecaca; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button, .actions a {
+    appearance: none; background: var(--accent); color: #fff; border: 0; padding: 8px 14px;
+    border-radius: 6px; font-size: 0.92rem; cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  button.secondary, .actions a.secondary { background: #6b7280; }
+  button.warn { background: #b45309; }
+  button:active { transform: translateY(1px); }
+  form.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+  form.inline input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; }
+  .log { background: var(--code); color: #e5e7eb; border-radius: 6px; padding: 12px; max-height: 480px; overflow: auto; font-size: 0.82rem; }
+  .log .entry { border-bottom: 1px dashed #374151; padding: 6px 0; }
+  .log .entry:first-child { border-top: none; }
+  .log .entry .meta { color: #93c5fd; font-weight: 600; }
+  .log pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-all; }
+  .small { color: var(--muted); font-size: 0.85rem; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); }
+  code.k { background: #eef2ff; color: #3730a3; padding: 1px 6px; border-radius: 3px; font-size: 0.9em; }
+  .topbar { background: #1f2937; color: #f3f4f6; padding: 8px 16px; font-size: 0.85rem; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .topbar a { color: #93c5fd; text-decoration: none; }
+  .topbar a:hover { text-decoration: underline; }
+  .topbar .crumb { color: #9ca3af; }
+  .topbar .right { margin-left: auto; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <a href="../">engiside-labs</a><span class="crumb">/</span>
+  <a href="./">navigate-event</a><span class="crumb">/</span>
+  <span>observer</span>
+  <span class="right"><a href="https://engiside.com/" target="_blank" rel="noopener">engiside.com →</a></span>
+</div>
+<main>
+  <h1>navigate イベント観察ツール</h1>
+  <p class="lead">Navigation API の <code class="k">navigate</code> イベントが発火するたびに、<code class="k">NavigateEvent</code> の各プロパティを記録します。さまざまな種類のナビゲーションを発生させて、何が取得できるかを確認できます。</p>
+
+  <div id="status" class="status"></div>
+
+  <section class="panel">
+    <h2>1. ナビゲーションを発生させる</h2>
+    <p class="small">クリックすると <code class="k">navigate</code> イベントが発火します。実際の URL 変更は <code class="k">intercept()</code> で観察のみに抑えています。</p>
+    <div class="actions">
+      <button id="btn-push">navigation.navigate(push)</button>
+      <button id="btn-replace" class="secondary">navigation.navigate(replace)</button>
+      <button id="btn-back" class="secondary">history.back()</button>
+      <button id="btn-forward" class="secondary">history.forward()</button>
+      <button id="btn-reload" class="secondary">navigation.reload()</button>
+      <a href="#section-a">同一ページのフラグメント</a>
+      <a href="?demo=link">クエリ付き同一オリジン</a>
+      <a href="https://example.com/" class="secondary">クロスオリジン (example.com)</a>
+      <a href="sample.csv" download="sample.csv" class="warn">download 属性付き</a>
+      <form class="inline" action="?" method="POST">
+        <input type="text" name="message" value="hello" />
+        <button type="submit">POST フォーム送信</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>2. イベントログ</h2>
+    <div class="actions" style="margin-bottom:8px">
+      <button id="btn-clear" class="secondary">クリア</button>
+      <span class="small" id="count">0 件</span>
+    </div>
+    <div id="log" class="log"><div class="small" style="color:#9ca3af">ここに NavigateEvent が表示されます。</div></div>
+    <details>
+      <summary>ログに含まれるプロパティの意味</summary>
+      <ul class="small">
+        <li><code class="k">navigationType</code>: push / reload / replace / traverse</li>
+        <li><code class="k">canIntercept</code>: intercept() できるか（クロスオリジンは false）</li>
+        <li><code class="k">userInitiated</code>: ユーザー起点（クリック等）か</li>
+        <li><code class="k">hashChange</code>: 同一ドキュメント内のフラグメント遷移か</li>
+        <li><code class="k">cancelable</code>: preventDefault / precommitHandler でキャンセル可能か</li>
+        <li><code class="k">destination.url</code>: 遷移先 URL</li>
+        <li><code class="k">destination.sameDocument</code>: 同一ドキュメント遷移か</li>
+        <li><code class="k">downloadRequest</code>: download 属性のファイル名</li>
+        <li><code class="k">formData</code>: POST 送信時のフォームデータ</li>
+        <li><code class="k">sourceElement</code>: 発火元の DOM 要素</li>
+      </ul>
+    </details>
+  </section>
+
+  <section class="panel" id="section-a">
+    <h2>3. 簡易ターゲット領域</h2>
+    <p class="small">「同一ページのフラグメント」リンクのアンカー先です。フラグメント遷移時にここまでスクロールします。</p>
+  </section>
+</main>
+
+<script>
+(function () {
+  const statusEl = document.getElementById('status');
+  const logEl = document.getElementById('log');
+  const countEl = document.getElementById('count');
+  let counter = 0;
+
+  if (!('navigation' in window)) {
+    statusEl.className = 'status ng';
+    statusEl.textContent = '✘ このブラウザは Navigation API に未対応です。Chrome 102+ / Firefox 134+ / Safari 26+ などをお試しください。';
+    return;
+  }
+
+  const ua = navigator.userAgent;
+  statusEl.className = 'status ok';
+  statusEl.textContent = '✓ Navigation API 対応ブラウザです。';
+  const uaLine = document.createElement('div');
+  uaLine.className = 'small';
+  uaLine.style.marginTop = '6px';
+  uaLine.style.color = '#374151';
+  uaLine.style.fontWeight = '400';
+  uaLine.textContent = 'UA: ' + ua;
+  statusEl.appendChild(uaLine);
+
+  function logEvent(event) {
+    if (counter === 0) logEl.innerHTML = '';
+    counter += 1;
+    countEl.textContent = counter + ' 件';
+
+    const info = {
+      navigationType: event.navigationType,
+      canIntercept: event.canIntercept,
+      userInitiated: event.userInitiated,
+      hashChange: event.hashChange,
+      cancelable: event.cancelable,
+      'destination.url': event.destination && event.destination.url,
+      'destination.sameDocument': event.destination && event.destination.sameDocument,
+      downloadRequest: event.downloadRequest,
+      formData: event.formData ? '[FormData: ' + [...event.formData.keys()].join(', ') + ']' : null,
+      sourceElement: event.sourceElement ? event.sourceElement.tagName + (event.sourceElement.id ? '#' + event.sourceElement.id : '') : null,
+      hasUAVisualTransition: event.hasUAVisualTransition
+    };
+
+    const entry = document.createElement('div');
+    entry.className = 'entry';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = '#' + counter + ' ' + new Date().toLocaleTimeString('ja-JP') + ' / ' + event.navigationType;
+    const pre = document.createElement('pre');
+    pre.textContent = JSON.stringify(info, null, 2);
+    entry.appendChild(meta);
+    entry.appendChild(pre);
+    logEl.prepend(entry);
+  }
+
+  navigation.addEventListener('navigate', (event) => {
+    logEvent(event);
+
+    // 観察用に同一オリジンの遷移は intercept で抑える（URL は変わるが画面遷移しない）
+    if (event.canIntercept && !event.downloadRequest) {
+      event.intercept({
+        handler: () => Promise.resolve(),
+        focusReset: 'manual',
+        scroll: event.hashChange ? 'after-transition' : 'manual'
+      });
+    }
+  });
+
+  // ボタンハンドラ
+  document.getElementById('btn-push').addEventListener('click', () => {
+    navigation.navigate('?demo=push&t=' + Date.now());
+  });
+  document.getElementById('btn-replace').addEventListener('click', () => {
+    navigation.navigate('?demo=replace&t=' + Date.now(), { history: 'replace' });
+  });
+  document.getElementById('btn-back').addEventListener('click', () => history.back());
+  document.getElementById('btn-forward').addEventListener('click', () => history.forward());
+  document.getElementById('btn-reload').addEventListener('click', () => navigation.reload());
+  document.getElementById('btn-clear').addEventListener('click', () => {
+    logEl.innerHTML = '<div class="small" style="color:#9ca3af">クリアしました。</div>';
+    counter = 0;
+    countEl.textContent = '0 件';
+  });
+})();
+</script>
+</body>
+</html>
